@@ -7443,9 +7443,7 @@ void CMainFrame::OnShaderToggle1()
 		SetShaders();
 		m_OSD.DisplayMessage(OSD_TOPRIGHT, ResStr(IDS_OSD_SHADERS_1_ON));
 	} else {
-		if (m_pCAP) {
-			m_pCAP->ClearPixelShaders(TARGET_FRAME);
-		}
+		SetShaders();
 		m_OSD.DisplayMessage(OSD_TOPRIGHT, ResStr(IDS_OSD_SHADERS_1_OFF));
 	}
 
@@ -12102,6 +12100,8 @@ void CMainFrame::TidyShaderCashe()
 	}
 }
 
+static int s_iExtraContrast = 0;
+
 void CMainFrame::SetShaders()
 {
 	if (!m_pCAP) {
@@ -12144,6 +12144,42 @@ void CMainFrame::SetShaders()
 			AddPixelShader(s.Shaders11PostScale, TARGET_SCREEN);
 		} else {
 			AddPixelShader(s.ShaderListScreenSpace, TARGET_SCREEN);
+		}
+	}
+
+	if (s_iExtraContrast > 0) {
+		const float extraGain = 1.0f + (float)s_iExtraContrast * 0.015f;
+		const float kneeComp = extraGain - 1.0f;
+		CStringA src;
+		if (bD3D11) {
+			src.Format(
+				"Texture2D tex : register(t0);\n"
+				"SamplerState samp : register(s0);\n"
+				"float4 main(float4 pos : SV_POSITION, float2 coord : TEXCOORD) : SV_Target\n"
+				"{\n"
+				"  float4 c = tex.Sample(samp, coord);\n"
+				"  float3 rgb = saturate(c.rgb);\n"
+				"  float y = dot(rgb, float3(0.2126, 0.7152, 0.0722));\n"
+				"  float yNew = (%.4f * y) / (1.0 + %.4f * y);\n"
+				"  float scale = yNew / max(y, 0.0001);\n"
+				"  c.rgb = saturate(rgb * scale);\n"
+				"  return c;\n"
+				"}\n", extraGain, kneeComp);
+			m_pCAP->AddPixelShader(TARGET_SCREEN, L"__ExtraContrast200", "ps_4_0", src);
+		} else {
+			src.Format(
+				"sampler s0 : register(s0);\n"
+				"float4 main(float2 tex : TEXCOORD0) : COLOR\n"
+				"{\n"
+				"  float4 c = tex2D(s0, tex);\n"
+				"  float3 rgb = saturate(c.rgb);\n"
+				"  float y = dot(rgb, float3(0.2126, 0.7152, 0.0722));\n"
+				"  float yNew = (%.4f * y) / (1.0 + %.4f * y);\n"
+				"  float scale = yNew / max(y, 0.0001);\n"
+				"  c.rgb = saturate(rgb * scale);\n"
+				"  return c;\n"
+				"}\n", extraGain, kneeComp);
+			m_pCAP->AddPixelShader(TARGET_FRAME, L"__ExtraContrast200", "ps_2_0", src);
 		}
 	}
 }
@@ -18248,7 +18284,7 @@ void CMainFrame::SetColorControl(DWORD flags, int& brightness, int& contrast, in
 		brightness = std::clamp(brightness, -100, 100);
 	}
 	if (flags & ProcAmp_Contrast) {
-		contrast = std::clamp(contrast, -100, 100);
+		contrast = std::clamp(contrast, -100, 200);
 	}
 	if (flags & ProcAmp_Hue) {
 		hue = std::clamp(hue, -180, 180);
@@ -18257,13 +18293,25 @@ void CMainFrame::SetColorControl(DWORD flags, int& brightness, int& contrast, in
 		saturation = std::clamp(saturation, -100, 100);
 	}
 
+	const int hwContrast = std::min(contrast, 100);
 	if (m_pVMRMC9) {
-		VMR9ProcAmpControl ClrControl = m_ColorControl.GetVMR9ProcAmpControl(flags, brightness, contrast, hue, saturation);
+		VMR9ProcAmpControl ClrControl = m_ColorControl.GetVMR9ProcAmpControl(flags, brightness, hwContrast, hue, saturation);
 		m_pVMRMC9->SetProcAmpControl(0, &ClrControl);
 	}
 	else if (m_pMFVP) {
-		DXVA2_ProcAmpValues ClrValues = m_ColorControl.GetEVRProcAmpValues(brightness, contrast, hue, saturation);
+		DXVA2_ProcAmpValues ClrValues = m_ColorControl.GetEVRProcAmpValues(brightness, hwContrast, hue, saturation);
 		m_pMFVP->SetProcAmpValues(flags, &ClrValues);
+	}
+
+	if (flags & ProcAmp_Contrast) {
+		const int newExtra = (contrast > 100) ? (contrast - 100) : 0;
+		if (newExtra != s_iExtraContrast || (flags == ProcAmp_All && newExtra > 0)) {
+			s_iExtraContrast = newExtra;
+			SetShaders();
+			if (m_pCAP) {
+				RepaintVideo();
+			}
+		}
 	}
 }
 
