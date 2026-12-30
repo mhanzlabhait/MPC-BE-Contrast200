@@ -85,7 +85,7 @@ BOOL CPPageColor::OnInitDialog()
 	m_SliBrightness.SetPos			(m_iBrightness);
 	m_SliBrightness.SetPageSize		(10);
 
-	m_SliContrast.SetRange			(-100, 100, TRUE);
+	m_SliContrast.SetRange			(-100, 200, TRUE);
 	m_SliContrast.SetTic			(0);
 	m_SliContrast.SetPos			(m_iContrast);
 	m_SliContrast.SetPageSize		(10);
